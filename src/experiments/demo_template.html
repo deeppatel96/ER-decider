@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sequential test ordering: patient walkthrough</title>
+<style>
+  :root { --ink:#191919; --ink2:#666; --line:#e6e6e6; --bg:#fff; --card:#fafafa; --acc:#257de0; --acc2:#f47230; --pick:#e8f1fc; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink:#ececec; --ink2:#a3a3a3; --line:#333; --bg:#151515; --card:#1d1d1d; --acc:#6aabf1; --acc2:#f79a5f; --pick:#1b2b40; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:16px 24px 8px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { color:var(--ink2); font-size:13px; max-width:900px; }
+  .controls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:8px 24px 12px; border-bottom:1px solid var(--line); }
+  select, button, input[type=range] { font:inherit; color:var(--ink); }
+  select, button { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
+  button { cursor:pointer; }
+  main { display:grid; grid-template-columns: minmax(280px, 360px) 1fr; gap:24px; padding:16px 24px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--ink2); margin:0 0 8px; }
+  .bar { display:grid; grid-template-columns: 120px 1fr 48px; align-items:center; gap:8px; margin:6px 0; }
+  .track { position:relative; height:14px; background:var(--line); border-radius:4px; overflow:hidden; }
+  .fill { position:absolute; left:0; top:0; bottom:0; background:var(--acc); border-radius:0 4px 4px 0; transition:width .25s; }
+  .ghost { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--ink2); }
+  .lab { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .true { font-weight:700; }
+  .chips span { display:inline-block; border:1.5px solid var(--acc); border-radius:12px; padding:1px 9px; margin:2px 4px 2px 0; font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { padding:5px 6px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--ink2); font-weight:600; cursor:pointer; user-select:none; white-space:nowrap; }
+  th.sorted::after { content:" ▾"; }
+  tr.chosen td { background:var(--pick); font-weight:600; }
+  tr.off td { color:var(--ink2); opacity:.55; }
+  td.heat { width:34px; padding:0 1px; }
+  td.heat div { height:18px; border-radius:3px; }
+  .legend { color:var(--ink2); font-size:12px; margin-top:6px; }
+  .timeline { display:flex; gap:4px; flex-wrap:wrap; }
+  .tick { min-width:56px; text-align:center; font-size:12px; border-radius:6px; padding:4px; border:1px solid var(--line); cursor:pointer; }
+  .tick.now { border-color:var(--acc); border-width:2px; }
+  .tick b { display:block; font-size:12px; }
+  .muted { color:var(--ink2); }
+  .res { font-size:12px; color:var(--ink2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Which test next? A patient walkthrough</h1>
+  <div class="sub">Every 30 minutes the GRU updates its diagnosis probabilities. The policy then orders the available panel with the highest
+  <b>expected information gain per dollar</b> (EIG: expected drop in diagnostic uncertainty, in nats). The <b>conformal set</b> lists the diagnoses that can't be ruled out
+  at 90% coverage. <b>Coverage</b> is the probability mass of the diagnoses a panel meaningfully informs.</div>
+</header>
+<div class="controls">
+  <label>Data <select id="ds"></select></label>
+  <label>Patient <select id="pt"></select></label>
+  <button id="prev" aria-label="previous step">◀</button>
+  <input id="step" type="range" min="0" max="11" value="0" aria-label="step">
+  <button id="next" aria-label="next step">▶</button>
+  <button id="play">Play</button>
+  <span id="clock" class="muted"></span>
+</div>
+<main>
+  <section>
+    <div class="card">
+      <h2>Diagnosis probabilities</h2>
+      <div id="bars"></div>
+      <div class="legend">Bar = after this step's result; thin line = before. <b>Bold</b> = recorded diagnosis.</div>
+    </div>
+    <div class="card">
+      <h2>Conformal set (90%)</h2>
+      <div id="set" class="chips"></div>
+    </div>
+    <div class="card">
+      <h2>Ordered so far</h2>
+      <div id="timeline" class="timeline"></div>
+    </div>
+  </section>
+  <section>
+    <div class="card">
+      <h2>Next-test table at this step</h2>
+      <table id="tbl"><thead></thead><tbody></tbody></table>
+      <div class="legend">Click a column to sort. Grey rows: not measured for this stay, already done, or over budget.
+      Coloured cells: how much the panel separates each diagnosis from the rest (darker = more).</div>
+      <div id="result" class="res"></div>
+    </div>
+  </section>
+</main>
+<script>
+const DATA = /*DATA*/null;
+const NICE = {"cardiopulm_acs":"ACS / cardiopulm.","sepsis":"Sepsis","acute_hf":"Acute HF","neuro":"Neuro","renal_metabolic":"Renal / metabolic"};
+const nice = c => NICE[c] || c;
+const $ = id => document.getElementById(id);
+let ds = 0, pt = 0, st = 0, sortKey = "value", timer = null;
+
+function fill() {
+  $("ds").innerHTML = DATA.map((d, i) => `<option value="${i}">${d.name === "eicu" ? "eICU (real)" : "Synthetic (hard)"}</option>`).join("");
+  pickDs(0);
+}
+function pickDs(i) {
+  ds = +i; pt = 0;
+  const P = DATA[ds].patients;
+  $("pt").innerHTML = P.map((p, j) => `<option value="${j}">#${p.id} · ${nice(p.y)}${p.detail ? " (" + p.detail + ")" : ""}</option>`).join("");
+  setStep(0);
+}
+function setStep(s) {
+  const n = DATA[ds].patients[pt].steps.length;
+  st = Math.max(0, Math.min(n - 1, s)); $("step").max = n - 1; $("step").value = st; render();
+}
+function render() {
+  const D = DATA[ds], P = D.patients[pt], S = P.steps[st];
+  $("clock").textContent = `t = ${(st + 1) * 0.5} h · spent $${S.spent.toFixed(2)} of $${D.budget}`;
+  $("bars").innerHTML = D.classes.map((c, k) => `
+    <div class="bar"><div class="lab ${c === P.y ? "true" : ""}">${nice(c)}</div>
+    <div class="track"><div class="fill" style="width:${S.p_after[k] * 100}%"></div>
+    <div class="ghost" style="left:calc(${S.p_before[k] * 100}% - 1px)"></div></div>
+    <div style="text-align:right">${(S.p_after[k] * 100).toFixed(0)}%</div></div>`).join("");
+  $("set").innerHTML = S.set.map(c => `<span class="${c === P.y ? "true" : ""}">${nice(c)}</span>`).join("") +
+    `<div class="legend">${S.set.length === 1 ? "One diagnosis left: a conformal stopping rule would stop ordering here." : S.set.length + " diagnoses still possible."}</div>`;
+  $("timeline").innerHTML = P.steps.map((x, t) => `<div class="tick ${t === st ? "now" : ""}" data-t="${t}">
+    <span class="muted">${(t + 1) * 0.5}h</span><b>${x.chosen || "–"}</b></div>`).join("");
+  document.querySelectorAll(".tick").forEach(e => e.onclick = () => setStep(+e.dataset.t));
+  const cols = [["panel", "Panel"], ["cost", "Price $"], ["eig", "EIG"], ["value", "EIG per $100"], ["coverage", "Coverage"]];
+  $("tbl").tHead.innerHTML = `<tr>${cols.map(([k, l]) => `<th data-k="${k}" class="${k === sortKey ? "sorted" : ""}">${l}</th>`).join("")}
+    ${D.classes.map(c => `<th title="${nice(c)}">${nice(c).slice(0, 5)}</th>`).join("")}</tr>`;
+  document.querySelectorAll("th[data-k]").forEach(e => e.onclick = () => { sortKey = e.dataset.k; render(); });
+  const rmax = Math.max(1e-6, ...S.tests.flatMap(t => t.resolve));
+  const rows = [...S.tests].sort((a, b) => {
+    const off = t => (!t.available || t.done || !t.affordable) ? 1 : 0;
+    if (off(a) !== off(b)) return off(a) - off(b);
+    if (sortKey === "panel") return a.panel.localeCompare(b.panel);
+    if (sortKey === "cost") return a.cost - b.cost;
+    return (b[sortKey] ?? -1) - (a[sortKey] ?? -1);
+  });
+  $("tbl").tBodies[0].innerHTML = rows.map(t => {
+    const off = !t.available || t.done || !t.affordable;
+    const why = t.done ? " (done)" : !t.available ? " (not measured)" : !t.affordable ? " (over budget)" : "";
+    return `<tr class="${t.panel === S.chosen ? "chosen" : ""} ${off ? "off" : ""}">
+      <td>${t.panel}${t.panel === S.chosen ? " ← ordered" : ""}<span class="muted">${why}</span></td>
+      <td>${t.cost.toFixed(2)}</td><td>${t.eig == null ? "–" : t.eig.toFixed(3)}</td>
+      <td>${t.value == null ? "–" : t.value.toFixed(3)}</td><td>${(t.coverage * 100).toFixed(0)}%</td>
+      ${t.resolve.map(r => `<td class="heat"><div title="${r.toFixed(3)} nats" style="background:rgba(37,125,224,${t.done ? 0 : Math.min(1, r / rmax)})"></div></td>`).join("")}</tr>`;
+  }).join("");
+  $("result").innerHTML = S.result ? `<b>${S.chosen} result</b> (z-scores): ` + S.result.map(([n, v]) => `${n} ${v}`).join(", ") : "No test ordered at this step.";
+}
+$("ds").onchange = e => pickDs(e.target.value);
+$("pt").onchange = e => { pt = +e.target.value; setStep(0); };
+$("step").oninput = e => setStep(+e.target.value);
+$("prev").onclick = () => setStep(st - 1);
+$("next").onclick = () => setStep(st + 1);
+$("play").onclick = () => {
+  if (timer) { clearInterval(timer); timer = null; $("play").textContent = "Play"; return; }
+  $("play").textContent = "Pause";
+  timer = setInterval(() => { if (st >= DATA[ds].patients[pt].steps.length - 1) $("play").click(); else setStep(st + 1); }, 900);
+};
+document.addEventListener("keydown", e => { if (e.key === "ArrowRight") setStep(st + 1); if (e.key === "ArrowLeft") setStep(st - 1); });
+fill();
+</script>
+</body>
+</html>
