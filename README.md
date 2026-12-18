@@ -1,6 +1,6 @@
-# Which Test Next, and When to Stop?
+# BEACON: Choosing Emergency Lab Tests with Bayes-consistent Expected-information Acquisition and CONformal Stopping
 
-Sequential differential diagnosis with consistent information gain and conformal stopping.
+Which lab test to order next, and when to stop: sequential differential diagnosis with consistent information gain and conformal stopping.
 
 Report: `report/main.pdf`.
 
@@ -43,18 +43,26 @@ Device: `--device` flag or `NNDL_DEVICE` (default auto: cuda, then mps, then cpu
 | Interactive per-patient "next test" demo | `export_demo.py` | `results/demo/index.html` |
 | Figures | `fig_*.py` | `results/figures/` |
 
-Open `results/demo/index.html` in a browser for the demo (step through a patient, see the belief,
+Only `results/figures/` is in the repository; every other output above is created by `run_all.sh`.
+
+After running, open `results/demo/index.html` in a browser for the demo (step through a patient, see the belief,
 the conformal set and the ranked next tests with cost, EIG, coverage and per-diagnosis resolve).
 
 ## Report figures and tables
 
+The JSON files below are written by `run_all.sh` (they are not committed).
+
 | In report | Source |
 |---|---|
-| Fig. 1 consistent vs naive EIG | `results/figures/eig_calibration.pdf` |
-| Fig. 2 eICU policies | `results/figures/eicu_policies.pdf` |
-| Fig. 3 conformal stopping | `results/figures/conformal_stopping.pdf` |
-| Table 1 consistency-loss weight | `results/consistency/results.json` (`consistency_sweep.py`) |
+| Fig. 1 method overview (schematic) | `results/figures/overview.pdf` (`fig_overview.py`) |
+| Fig. 2 consistent vs naive EIG | `results/figures/eig_calibration.pdf` |
+| Fig. 3 eICU policies | `results/figures/eicu_policies.pdf` |
+| Fig. 4 conformal stopping | `results/figures/conformal_stopping.pdf` |
+| Fig. 5 one eICU stay (appendix) | `results/figures/eicu_walkthrough.pdf` (`fig_eicu_walkthrough.py`) |
+| Fig. 6 resolve scores (appendix) | `results/figures/eicu_resolve.pdf` (`fig_eicu.py`) |
+| Table 1 related-work comparison | written by hand from the cited papers |
 | Table 2 policies | `results/synthetic/hard/results.json`, `results/eicu/eval.json`, `results/static_baseline/results.json` |
+| Table 3 consistency-loss weight (3 seeds) | `results/consistency/results_s{0,1,2}.json` (`consistency_sweep.py`) |
 
 ## Layout
 
@@ -66,9 +74,8 @@ src/acquire.py   EIG (Bayes-rule and naive), resolve/coverage, ordering policies
 src/conformal.py split-conformal sets (LAC score)
 src/experiments/ experiment and figure scripts (table above)
 tests/           leakage tests: patient-disjoint splits, no future/unordered lab values, EIG uses no hidden values
-docs/            proposal, reviewer feedback, handout, notes, related work
 report/          NeurIPS-format LaTeX report
-results/         metrics, models, figures, demo; archive_v1/ and archive_v2/ hold earlier runs
+results/figures/ report figures (tracked); run_all.sh also writes metrics, models and the demo under results/
 ```
 
 ## Data

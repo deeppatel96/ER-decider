@@ -30,6 +30,8 @@ python -m src.experiments.fig_eicu_data
 python -m src.experiments.fig_eicu
 python -m src.experiments.fig_eig_calibration
 python -m src.experiments.fig_conformal
+python -m src.experiments.fig_overview
+python -m src.experiments.fig_eicu_walkthrough
 python -m src.experiments.capacity_device --plot-only
 
 # 5. leakage checks

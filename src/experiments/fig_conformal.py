@@ -17,20 +17,20 @@ R = json.load(open(Path(__file__).resolve().parents[2] / "results" / "conformal"
 viz.setup()
 plt = viz.plt
 NAMES = {"synthetic_hard": "Synthetic (hard)", "eicu": "eICU (real)"}
-METHODS = [("honest", "Stop, then recalibrate on split B (ours)", viz.SERIES[0], "o"),
-           ("reuse", "Stop, reuse stopping threshold", viz.SERIES[1], "s"),
-           ("no_stop", "Never stop (spend full budget)", viz.SERIES[2], "^")]
+METHODS = [("honest", "recalibrate on B (ours)", viz.SERIES[0], "o"),
+           ("reuse", "reuse threshold", viz.SERIES[1], "s"),
+           ("no_stop", "never stop", viz.SERIES[2], "^")]
 
 # One row: (a) coverage on synthetic hard (eICU numbers are in the text: its 62-stay test thirds make
 # the error bars too wide to read); (b) and (c) overlay both datasets, told apart by line style.
 DS_STYLE = {"synthetic_hard": dict(ls="-", marker="o", label="synthetic (hard)"),
             "eicu": dict(ls="--", marker="s", label="eICU")}
-fig, axes = plt.subplots(1, 3, figsize=(12, 3.0))
+fig, axes = plt.subplots(1, 3, figsize=(8.2, 2.7))
 r = R["synthetic_hard"]
 ax = axes[0]
 alphas = sorted(r["by_alpha"], key=float)
 target = [1 - float(a) for a in alphas]
-ax.plot([0.75, 1], [0.75, 1], color="#9e9e9e", lw=1, ls="--", label="Target")
+ax.plot([0.75, 1], [0.75, 1], color="#9e9e9e", lw=1, ls="--", label="target")
 for j, (k, lab, c, mk) in enumerate(METHODS):
     m = np.array([r["by_alpha"][a][k]["coverage"][0] for a in alphas])
     sd = np.array([r["by_alpha"][a][k]["coverage"][1] for a in alphas])
@@ -38,8 +38,8 @@ for j, (k, lab, c, mk) in enumerate(METHODS):
     ax.errorbar(x, m, yerr=sd, color=c, marker=mk, ms=6, lw=0, elinewidth=1.5, capsize=0, label=lab)
 ax.set_xlim(0.76, 0.98); ax.set_ylim(0.7, 1.0)
 ax.set_xlabel("target coverage (1 − α)"); ax.set_ylabel("coverage on held-out stays")
-ax.set_title("(a) Coverage (synthetic hard)")
-ax.legend(fontsize=7.5, loc="upper left")
+ax.set_title("(a) Coverage (synthetic)")
+ax.legend(fontsize=7.5, loc="lower right", handletextpad=0.3, borderaxespad=0.3)
 
 ax = axes[1]
 for ds, r in R.items():
@@ -56,7 +56,7 @@ for ds, r in R.items():
     ax.plot(ns["spend"][0], ns["size"][0], color=viz.SERIES[2], marker="^", ms=8, lw=0)
 ax.margins(y=0.12)
 ax.set_xlabel("mean $ spent per stay"); ax.set_ylabel("mean set size (classes)")
-ax.set_title("(b) Stopping earlier: cheaper, larger sets")
+ax.set_title("(b) Spend vs set size")
 ax.legend(fontsize=8, loc="lower left")
 
 ax = axes[2]
@@ -67,7 +67,7 @@ for ds, r in R.items():
     ax.plot(hours, s_, color=viz.SERIES[0], ls=st["ls"], marker=st["marker"], ms=3, label=st["label"])
 ax.set_ylim(1, 5)
 ax.set_xlabel("hours since arrival"); ax.set_ylabel("mean set size (α = 0.1)")
-ax.set_title("(c) Set size over time (no stopping)")
+ax.set_title("(c) Set size over time")
 ax.legend(fontsize=8, loc="lower left")
 
 fig.tight_layout()

@@ -50,7 +50,7 @@ print(viz.save(fig, f"eicu_models{TAG}"))
 # ---------------- policies ------------------------------------------------------------------------
 pols = ["random", "cheapest", "fixed", "eig", "eig_cost", "eig_cost_naive"]
 colors = {p: viz.SERIES[i] for i, p in enumerate(pols)}
-fig, axes = plt.subplots(1, 2, figsize=(8.8, 3.8), gridspec_kw={"width_ratios": [1, 1.2]})
+fig, axes = plt.subplots(1, 2, figsize=(7.6, 3.2), gridspec_kw={"width_ratios": [1, 1.2]})
 for ax, metric, ylab in [(axes[0], "macro_auroc", "macro-AUROC at 6 h")]:
     act = [r for r in R["active"] if r["head"] == "softmax"]
     v0 = [r[metric] for r in act if r["policy"] == "vitals_only"]
@@ -69,7 +69,8 @@ for ax, metric, ylab in [(axes[0], "macro_auroc", "macro-AUROC at 6 h")]:
     ax.set_xlabel("mean $ spent per patient")
     ax.set_ylabel(ylab)
 axes[0].set_title("(a) Ranking quality per dollar")
-axes[0].legend(fontsize=8, loc="lower right")
+axes[0].set_ylim(0.56, 0.80)
+axes[0].legend(fontsize=7.5, loc="lower right", ncol=1)
 
 ax = axes[1]
 B = 30
