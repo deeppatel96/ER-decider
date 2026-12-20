@@ -24,35 +24,29 @@
 \maketitle
 
 \begin{abstract}
-In the emergency department, clinicians keep deciding which lab test to order next and when they have seen enough. We treat this as sequential, cost-aware test selection and call our method BEACON.
-A recurrent network (GRU) reads vital signs and lab results every 30 minutes and keeps a belief over five acute diagnoses. It ranks candidate lab panels by expected information gain (EIG) per Medicare dollar.
-Instead of re-running a classifier on imagined test results, as prior work does, we predict results with a class-conditional head and update with Bayes' rule, so the estimate stays consistent with the current belief and cannot be negative in expectation. A belief-consistency loss teaches the network to update the same way when a real result arrives.
-A split-conformal rule decides when to stop and returns a set of diagnoses with a marginal coverage guarantee, provided stopping and final calibration use separate data.
-On simulators where the exact answer is known, the policy stays within 0.015 accuracy of an oracle. On 953 emergency-to-ICU stays from the eICU demo, information-based ordering beats a fixed clinical order only when the budget allows about one test (macro-AUROC 0.755 vs 0.687); with larger budgets the fixed order does as well or slightly better. Conformal stopping holds its target coverage, but on eICU the sets stay at three to four diagnoses.
+Emergency clinicians constantly decide which lab test to order next and when they have seen enough to stop. We frame this as sequential, cost-aware test selection and propose BEACON.
+A recurrent network (GRU) reads vital signs and lab results every 30 minutes, keeps a belief over five acute diagnoses, and ranks the lab panels it could order by expected information gain (EIG) per Medicare dollar.
+Prior work estimates EIG by re-running a classifier on imagined test results. We instead predict results with a class-conditional head and update the belief with Bayes' rule, which keeps the estimate consistent with the current belief and means it cannot be negative in expectation. A belief-consistency loss teaches the network to update the same way when a real result arrives.
+A split-conformal rule then decides when to stop and returns a set of diagnoses with marginal coverage, as long as stopping and final calibration use separate data.
+On simulators where the exact answer is known, the policy comes within 0.015 accuracy of an oracle. On 953 emergency-to-ICU stays from the eICU demo, information-based ordering beats a fixed clinical order only when the budget covers about one test (macro-AUROC 0.755 vs 0.687); with more money the fixed order does as well or slightly better. Conformal stopping meets its target coverage, but on eICU the sets still hold three to four diagnoses.
 \end{abstract}
 
 \section{Introduction}
-Picture a patient who arrives short of breath. Within minutes the clinician has a differential (heart failure, pneumonia, sepsis) and has to decide which labs to send. Each panel costs money and time, not every test is available, and every result changes what is worth ordering next.
-Two questions keep coming up: \emph{which test next?} and \emph{when is it enough?}
-We want a model that answers both: recommend the panel that is most informative per dollar for this patient right now, and stop with a short list of diagnoses that contains the true one with a stated probability.
+A patient arrives in the emergency department short of breath. Within minutes the clinician is weighing heart failure, pneumonia and sepsis, and has to decide which labs to send. Each panel costs money and time, not every test is available, and each result changes what is worth ordering next.
+In effect the clinician keeps answering two questions: \emph{which test should come next?} and \emph{when is it enough?}
+We want a model that answers both. It should recommend the panel that is most informative per dollar for this patient at this moment, and stop with a short list of diagnoses that contains the true one with a stated probability.
 
-\citet{bingham2026afa} study the closest problem. They score each feature by EIG minus its cost on a static 12-hour snapshot of MIMIC-IV, imputing unseen tests with a conditional VAE and re-running a softmax classifier on the imputations.
-Our objective (Eq.~\eqref{eq:eig}) is the same quantity as their Eq.~(3), and EIG-based acquisition goes back to BALD and EDDI~\citep{houlsby2011bald,ma2019eddi}. What is new is how the pieces are estimated and put together: decisions repeat every 30 minutes, a whole panel is scored jointly, the what-if beliefs cannot drift away from the current one (Sec.~\ref{sec:consistent}), and a conformal rule decides when to stop (Table~\ref{tab:novelty}).
-We first test everything where the right answer is known: synthetic simulators with an exact posterior and exact EIG. Only then do we move to real stays from the open eICU demo~\citep{pollard2018eicu}, labeled from ICU diagnoses through ICD codes or diagnosis text (App.~\ref{app:labels}), under the assumptions in Sec.~\ref{sec:setup}.
+The closest work is \citet{bingham2026afa}, who score each feature by EIG minus its cost on a static 12-hour snapshot of MIMIC-IV. They impute unseen tests with a conditional VAE and re-run a softmax classifier on the imputations.
+Our objective (Eq.~\eqref{eq:eig}) is the same quantity as their Eq.~(3), and acquiring by EIG goes back to BALD and EDDI~\citep{houlsby2011bald,ma2019eddi}. What we change is how the pieces are estimated and combined. Decisions repeat every 30 minutes, whole panels are scored jointly, the what-if beliefs cannot drift away from the current one (Sec.~\ref{sec:consistent}), and a conformal rule decides when to stop (Table~\ref{tab:novelty}).
+We test each piece first on synthetic simulators, where the exact posterior and EIG are known, and only then on real stays from the open eICU demo~\citep{pollard2018eicu}. Those stays are labeled from ICU diagnoses via ICD codes or diagnosis text (App.~\ref{app:labels}), under the assumptions in Sec.~\ref{sec:setup}.
 
-\paragraph{Contributions.}
-\begin{itemize}\setlength\itemsep{0pt}
-\item A sequential diagnostic GRU whose exact EIG is provably non-negative (Lemma~\ref{lem:mi}), and a belief-consistency loss that makes the network's own updates follow Bayes' rule.
-\item Per-diagnosis \emph{resolve} scores that show which test separates which diagnosis.
-\item A conformal stopping rule with a short coverage proof, and a demonstration that reusing the stopping threshold breaks coverage.
-\item An evaluation against an exact-Bayes oracle, five baselines, a static snapshot model and clinicians, with two negative results.
-\end{itemize}
+\paragraph{Contributions.} (i)~A sequential diagnostic GRU whose exact EIG is provably non-negative (Lemma~\ref{lem:mi}), together with a belief-consistency loss that makes the network's own updates follow Bayes' rule. (ii)~Per-diagnosis \emph{resolve} scores showing which test separates which diagnosis. (iii)~A conformal stopping rule with a short coverage proof, plus a demonstration that reusing the stopping threshold breaks coverage. (iv)~An evaluation against an exact-Bayes oracle, five baselines, a static snapshot model and clinicians, including two negative results.
 
 \section{Related work}
-\paragraph{Active feature acquisition (AFA).} BALD~\citep{houlsby2011bald} and EDDI~\citep{ma2019eddi} acquire by mutual information, EDDI with a partial VAE; \citet{bingham2026afa} add Medicare prices and realistic availability masks for differential diagnosis.
-Learning-to-Measure~\citep{l2m2025} acquires static features in context with uncertainty estimates under uniform costs; ACTMED~\citep{actmed2025} selects clinical tests by Bayesian experimental design with LLMs as simulators; \citet{pfrb2026} fix the acquisition order and learn when to stop. Table~\ref{tab:novelty} summarizes the differences.
-\paragraph{Uncertainty.} Evidential deep learning~\citep{sensoy2018evidential} places a Dirichlet over class probabilities; \citet{multimodal2025} separate uncertainty that more features versus more training data can reduce.
-\paragraph{Conformal prediction.} Split conformal sets~\citep{vovk2005algorithmic,sadinle2019lac,angelopoulos2021gentle} give distribution-free coverage. \citet{wafer2026} stop inspecting a wafer once every defect label's conformal set is a single answer, and note that refining the thresholds breaks the exact guarantee; our Proposition~\ref{prop:cov} gives a simple fix.
+\paragraph{Active feature acquisition (AFA).} BALD~\citep{houlsby2011bald} and EDDI~\citep{ma2019eddi} acquire features by mutual information, EDDI with a partial VAE, and \citet{bingham2026afa} add Medicare prices and realistic availability masks for differential diagnosis.
+Learning-to-Measure~\citep{l2m2025} acquires static features in context, with uncertainty estimates but uniform costs. ACTMED~\citep{actmed2025} selects clinical tests by Bayesian experimental design, using LLMs as simulators, and \citet{pfrb2026} fix the acquisition order and learn when to stop. Table~\ref{tab:novelty} lays out how these methods differ from ours.
+\paragraph{Uncertainty.} Evidential deep learning~\citep{sensoy2018evidential} places a Dirichlet over class probabilities. \citet{multimodal2025} distinguish uncertainty that more features can reduce from uncertainty that more training data can reduce.
+\paragraph{Conformal prediction.} Split conformal prediction~\citep{vovk2005algorithmic,sadinle2019lac,angelopoulos2021gentle} gives prediction sets with distribution-free coverage. \citet{wafer2026} stop inspecting a wafer once every defect label's conformal set holds a single answer, and they note that refining the thresholds breaks the exact guarantee. Proposition~\ref{prop:cov} gives a simple fix.
 
 \begin{table}[t]
 \centering
@@ -78,25 +72,25 @@ BEACON (ours)            & \checkmark & \checkmark & \checkmark & \checkmark & \
 \end{table}
 
 \section{Problem setup and assumptions}\label{sec:setup}
-A stay has diagnosis $y\in\{1,\dots,K\}$, vitals $v_t$ on steps $t=0,\dots,T-1$ (30 min each, $T=12$), and $P$ lab panels with prices $c_p$ (2026 Medicare prices from Table~1 of \citet{bingham2026afa}).
-Panel $p$ reveals a vector of results $x_p$. At each step the policy may order one panel; the model then updates its belief $\pi_t(k)=p_\theta(y=k\mid \mathcal H_t)$ from the history $\mathcal H_t$.
-\paragraph{Assumptions (stated explicitly).}
+A stay has a diagnosis $y\in\{1,\dots,K\}$, vitals $v_t$ at steps $t=0,\dots,T-1$ (30 min apart, $T=12$), and $P$ lab panels with prices $c_p$ (2026 Medicare prices from Table~1 of \citet{bingham2026afa}).
+Ordering panel $p$ reveals a vector of results $x_p$. At each step the policy may order one panel, after which the model updates its belief $\pi_t(k)=p_\theta(y=k\mid \mathcal H_t)$ given the history $\mathcal H_t$.
+\paragraph{Assumptions.}
 (A1) At most one panel per step; results are available immediately (no turnaround time).
 (A2) On real data a panel can be ordered only if it was actually measured during the stay (availability mask), and a panel is charged once.
 (A3) Spending is capped by a per-stay budget $B$.
 (A4) Labels: each stay gets one of five classes from its highest-priority ICU diagnosis entry, matched by ICD-9 code or diagnosis text (App.~\ref{app:labels}); the proposal's sixth class, uncomplicated discharge, cannot occur in an ICU cohort.
 (A5) Time zero on eICU is the first vital or lab recorded in the 12 hours before ICU admission (a proxy for ED arrival).
 (A6) Calibration, validation and test stays are exchangeable (split at patient level).
-(A7) Given the diagnosis and history, results within a panel are independent Gaussians (Eq.~\eqref{eq:bayes}); exact in our simulator, approximate on eICU.
+(A7) Given the diagnosis and history, results within a panel are independent Gaussians (Eq.~\eqref{eq:bayes}). This is exact in our simulator and approximate on eICU.
 
 \section{Method}
 \subsection{Sequential diagnostic network}
-At step $t$ the input is $u_t=[v_t,\; x\odot m_t,\; m_t]$: vitals, lab values with unrevealed entries zeroed, and the reveal mask $m_t$.
-A 2-layer GRU produces $h_t$ and three heads:
+At step $t$ the network receives $u_t=[v_t,\; x\odot m_t,\; m_t]$, that is, the vitals, the lab values (zeroed where not yet revealed) and the reveal mask $m_t$.
+A 2-layer GRU turns these into a hidden state $h_t$, which feeds three heads:
 a \emph{diagnosis head} (softmax, or evidential: $\alpha_t=1+\mathrm{softplus}(W h_t)$, $\pi_t=\alpha_t/\sum_k\alpha_{t,k}$),
 a \emph{class-conditional result head} $q_\theta(x_\ell\mid y=k,h_t)=\mathcal N(\mu_{k\ell}(h_t),\sigma^2_{k\ell}(h_t))$ for every lab $\ell$,
 and (ablation only) a mixture-density result head $q_\theta(x\mid h_t)$.
-The loss is cross-entropy (or the evidential loss), plus the result heads' likelihood on labs not yet revealed, plus the belief-consistency term of Eq.~\eqref{eq:cons}; each epoch draws fresh random order times so the model sees many reveal patterns (details in App.~\ref{app:training}). Fig.~\ref{fig:overview} shows the whole loop.
+We train with cross-entropy (or the evidential loss), plus the result heads' likelihood on labs not yet revealed, plus the belief-consistency term of Eq.~\eqref{eq:cons}. Each epoch draws fresh order times, so the model sees many reveal patterns (App.~\ref{app:training}). Fig.~\ref{fig:overview} shows the full loop.
 
 \begin{figure}[t]
 \centering
@@ -106,13 +100,13 @@ The loss is cross-entropy (or the evidential loss), plus the result heads' likel
 \end{figure}
 
 \subsection{Consistent expected information gain}\label{sec:consistent}
-The EIG of panel $p$ is the expected drop in entropy of the diagnosis:
+The EIG of panel $p$ is the expected drop in the entropy of the diagnosis:
 \begin{equation}
 \EIG_t(p)=H(\pi_t)-\mathbb E_{x_p\sim q(x_p\mid\mathcal H_t)}\big[H(\pi_t(\cdot\mid x_p))\big].
 \label{eq:eig}
 \end{equation}
-A naive estimate draws $x_p$ from a generator and re-runs the classifier. Nothing forces the classifier's updated belief to average back to $\pi_t$, so EIG can be negative and is biased.
-We instead sample $k\sim\pi_t$, $x_p\sim q_\theta(x_p\mid k,h_t)$ and update with Bayes' rule,
+The naive way to estimate it is to draw $x_p$ from a generator and re-run the classifier. Nothing forces the classifier's updated beliefs to average back to $\pi_t$, so the estimate is biased and can even come out negative.
+We instead sample a diagnosis $k\sim\pi_t$, then results $x_p\sim q_\theta(x_p\mid k,h_t)$, and update with Bayes' rule:
 \begin{equation}
 \pi_t(k\mid x_p)\propto \pi_t(k)\prod_{\ell\in p} q_\theta(x_\ell\mid k,h_t),
 \label{eq:bayes}
@@ -120,28 +114,28 @@ We instead sample $k\sim\pi_t$, $x_p\sim q_\theta(x_p\mid k,h_t)$ and update wit
 \begin{lemma}\label{lem:mi}
 For any belief $\pi_t$ and any result head $q_\theta$, the posteriors of Eq.~\eqref{eq:bayes} average back to the prior, $\mathbb E_{x_p}[\pi_t(\cdot\mid x_p)]=\pi_t$, and Eq.~\eqref{eq:eig} equals the mutual information $I(y;x_p)$ under the joint $\pi_t(k)\,q_\theta(x_p\mid k,h_t)$, so $\EIG_t(p)\ge 0$. The naive estimate has neither property: a classifier that ignores $x_p$ but outputs a flatter belief than $\pi_t$ gives $\EIG<0$.
 \end{lemma}
-The proof is in App.~\ref{app:proofs}. The lemma holds however wrong $q_\theta$ is: a poor head makes EIG uninformative, never impossible. With finitely many Monte Carlo samples the estimate can still dip just below zero, which is the small residue in Fig.~\ref{fig:eigcal}b.
+The proof is in App.~\ref{app:proofs}. The lemma holds no matter how wrong $q_\theta$ is, since a poor head makes EIG uninformative but never impossible. With a finite number of Monte Carlo samples the estimate can still dip slightly below zero, which explains the small residue in Fig.~\ref{fig:eigcal}b.
 
 \paragraph{Belief-consistency loss.}
-Scoring with Eq.~\eqref{eq:bayes} only helps if the network really changes its mind this way when a result arrives.
-Trained with cross-entropy alone, it does not: it under-reacts, removing only about half the uncertainty that exact Bayes would (Table~\ref{tab:cons}, $\lambda=0$).
-So at every step $t$ where results $x_{N_t}$ arrive, we add
+Scoring tests with Eq.~\eqref{eq:bayes} only makes sense if the network actually changes its mind this way when a real result arrives.
+Trained with cross-entropy alone, it does not. It under-reacts, removing only about half the uncertainty that exact Bayes would (Table~\ref{tab:cons}, $\lambda=0$).
+We therefore add a term at every step $t$ where results $x_{N_t}$ arrive:
 \begin{equation}
 \mathcal L_{\text{cons}}=\mathrm{KL}\Big(\operatorname{sg}\big[\pi^{-}_t(k)\textstyle\prod_{\ell\in N_t}q_\theta(x_\ell\mid k,h^{-}_t)\big]_{\text{norm}}\;\Big\|\;\pi_t\Big),
 \label{eq:cons}
 \end{equation}
-where $\pi^-_t,h^-_t$ are the belief and state at step $t$ computed without the new results and $\operatorname{sg}$ stops gradients, so the classifier learns from the class-conditional head and not the reverse. A weight of 1, chosen on the synthetic task, brings the GRU's updates as close to the exact posterior as the Bayes-rule update itself (Table~\ref{tab:cons}).
-The same samples give a per-diagnosis \emph{resolve} score, the one-vs-rest information $I(\mathbf 1[y=k];x_p\mid \mathcal H_t)$, and \emph{coverage}, the probability mass of diagnoses a panel informs, $\sum_k\pi_t(k)\,\mathbf 1[\text{resolve}_{pk}>0.02\text{ nats}]$. We use 32 Monte Carlo samples per panel and order nothing when the best EIG is below $\epsilon=0.01$ nats.
+Here $\pi^-_t,h^-_t$ are the belief and hidden state at step $t$ computed without the new results, and $\operatorname{sg}$ stops gradients so that the classifier learns from the class-conditional head rather than the reverse. A weight of $\lambda=1$, chosen on the synthetic task, brings the GRU's updates as close to the exact posterior as the Bayes-rule update itself (Table~\ref{tab:cons}).
+The same Monte Carlo samples also give a per-diagnosis \emph{resolve} score, the one-vs-rest information $I(\mathbf 1[y=k];x_p\mid \mathcal H_t)$, and a \emph{coverage} score, the probability mass of diagnoses a panel informs, $\sum_k\pi_t(k)\,\mathbf 1[\text{resolve}_{pk}>0.02\text{ nats}]$. We use 32 samples per panel and order nothing when the best EIG falls below $\epsilon=0.01$ nats.
 
 \subsection{Conformal stopping}
 Let $s(\pi,k)=1-\pi(k)$ and $C_q(\pi)=\{k: s(\pi,k)\le q\}$.
-On split $A$ we fix per-step thresholds $q^A_t$ at level $\alpha_{\text{stop}}$ and stop at $\tau=\min\{t: |C_{q^A_t}(\pi_t)|=1\}$ (or $T-1$).
-On a disjoint split $B$ we run the same policy and stopping rule and set $\hat q$ to the $\lceil (n_B+1)(1-\alpha)\rceil$-th smallest score $s(\pi_\tau,y)$. The reported set is $C_{\hat q}(\pi_\tau)$.
+On split $A$ we fix per-step thresholds $q^A_t$ at level $\alpha_{\text{stop}}$ and stop at $\tau=\min\{t: |C_{q^A_t}(\pi_t)|=1\}$, or at $T-1$ if that never happens.
+On a disjoint split $B$ we run the same policy and stopping rule and set $\hat q$ to the $\lceil (n_B+1)(1-\alpha)\rceil$-th smallest score $s(\pi_\tau,y)$. The set we report is $C_{\hat q}(\pi_\tau)$.
 
 \begin{proposition}\label{prop:cov}
 If the network, policy, budget and stopping thresholds are fixed before split $B$ is used, and split-$B$ stays and a test stay are exchangeable, then $\Pr\big(y\in C_{\hat q}(\pi_\tau)\big)\ge 1-\alpha$.
 \end{proposition}
-The proof (App.~\ref{app:proofs}) is the standard split-conformal argument; the point is what breaks it. Reusing $q^A_\tau$ for the final set fails because $\tau$ was chosen \emph{because} the set at $\tau$ was small.
+The proof (App.~\ref{app:proofs}) is the standard split-conformal argument. What matters more is what breaks it: reusing $q^A_\tau$ for the final set fails, because $\tau$ was chosen precisely \emph{because} the set at $\tau$ looked small.
 
 \begin{algorithm}[t]
 \caption{Sequential EIG-per-dollar ordering with conformal stopping}\label{alg:main}
@@ -186,13 +180,13 @@ Static snapshot, EIG/\$ & 0.449 & 0.569 & 0.624 & 0.747 & 0.757 & 0.772 & 0.784\
 \end{tabular}
 \end{table}
 
-\paragraph{Synthetic simulator.} Each stay draws a latent subtype of one of five diagnoses; given it, five vitals follow a Gaussian trajectory and 11 labs in 6 panels are Gaussian, so the exact posterior and EIG are computable. In \emph{easy} the same tests are best for everyone; in \emph{hard} each diagnosis has two subtypes with different lab signatures (cardiorenal heart failure looks renal), so the best test depends on the patient. We use 8{,}000/2{,}000/2{,}000 stays and 3 seeds.
-\paragraph{eICU-CRD Demo.} The open demo of eICU~\citep{pollard2018eicu} gives 953 labeled stays (819 patients) admitted to the ICU from the emergency department (ED), split by patient into 587/181/185 for training, validation and test. For training only, we add 551 labeled stays not admitted through the ED, from patients outside the validation and test splits (150 epochs); validation and test are ED-only and unchanged. Eight panels are priced from \$7.77 (CBC) to \$39.26 (BNP); App.~\ref{app:training} lists them. A panel is orderable only if it was measured during the stay; BNP and lactate are rare. We use 5 seeds.
-\paragraph{Baselines.} Besides the rows of Table~\ref{tab:policies} (the fixed order is CBC, BMP, troponin, lactate, BNP, ABG, then liver and coagulation), we compare against vitals only and clinicians' actual orders. The naive what-if row re-runs the classifier on generated results, as \citet{bingham2026afa} do; the static snapshot model is trained as theirs is. All policies share one network and differ only in the ordering rule. On eICU we report macro-AUROC (mean one-vs-rest AUROC), which the largest class dominates less than accuracy, with 95\% CIs from a paired bootstrap over test stays.
+\paragraph{Synthetic simulator.} Each stay draws one of five diagnoses and a latent subtype. Given the subtype, five vitals follow a Gaussian trajectory and 11 labs in 6 panels are Gaussian, so the exact posterior and EIG can be computed. In the \emph{easy} version the same tests are best for everyone. In the \emph{hard} version each diagnosis has two subtypes with different lab signatures (cardiorenal heart failure looks renal, for example), so the best test depends on the patient. We use 8{,}000/2{,}000/2{,}000 stays and 3 seeds.
+\paragraph{eICU-CRD Demo.} The open eICU demo~\citep{pollard2018eicu} provides 953 labeled stays (819 patients) admitted to the ICU from the emergency department (ED), which we split by patient into 587/181/185 for training, validation and test. For training only, we add 551 labeled stays not admitted through the ED, all from patients outside the validation and test splits, and train for 150 epochs. Eight panels are priced between \$7.77 (CBC) and \$39.26 (BNP) (App.~\ref{app:training}). A panel can be ordered only if it was measured during the stay, and BNP and lactate rarely are. We use 5 seeds.
+\paragraph{Baselines.} Besides the rows of Table~\ref{tab:policies}, we compare against vitals only and against the orders clinicians actually placed. The fixed order is CBC, BMP, troponin, lactate, BNP, ABG, then liver and coagulation. The naive what-if row re-runs the classifier on generated results, as \citet{bingham2026afa} do, and the static snapshot model is trained the way theirs is. All policies share one network. On eICU we report macro-AUROC (the mean one-vs-rest AUROC), which the largest class dominates less than accuracy, with 95\% CIs from a paired bootstrap over test stays.
 
 \section{Results}
 \paragraph{The network tracks the exact posterior; evidential heads do not help.}
-With random test orders the softmax GRU stays within a few points of the exact posterior (hard: 64.6\% vs 67.0\% accuracy). The evidential head is slightly worse on the simulators and ranks diagnoses worse on eICU, so we use softmax. In hindsight this makes sense: a Dirichlet over $\pi$ expresses how much training data the model has seen, not the uncertainty a test removes.
+With random test orders, the softmax GRU stays within a few points of the exact posterior (64.6\% vs 67.0\% accuracy on \emph{hard}). The evidential head is slightly worse on the simulators and ranks diagnoses worse on eICU, so we use softmax. In hindsight this is not surprising, because a Dirichlet over $\pi$ expresses how much training data the model has seen, not how much uncertainty a test would remove.
 
 \begin{figure}[t]
 \centering
@@ -202,9 +196,9 @@ With random test orders the softmax GRU stays within a few points of the exact p
 \end{figure}
 
 \paragraph{Consistent EIG stays closer to the truth.}
-Fig.~\ref{fig:eigcal}a compares both estimates with the exact EIG on the hard simulator; ours sits closer to the diagonal.
-The bigger difference is in Fig.~\ref{fig:eigcal}b. The naive estimate often claims that a test would leave the model \emph{less} certain on average, which a true EIG never does, and on eICU it says so for over a third of candidate tests.
-The consistency loss makes the GRU react to a result almost as strongly as the Bayes-rule update (Fig.~\ref{fig:eigcal}c); it fixes how the network updates, not its final accuracy (Table~\ref{tab:cons}).
+In Fig.~\ref{fig:eigcal}a our estimate tracks the exact EIG more closely than the naive one.
+The larger gap is in Fig.~\ref{fig:eigcal}b. The naive estimate often claims that a test would leave the model \emph{less} certain on average, which a true EIG never does, and on eICU it does so for over a third of candidate tests.
+The consistency loss makes the GRU react to a result almost as strongly as the Bayes-rule update (Fig.~\ref{fig:eigcal}c). It changes how the network updates, not its final accuracy (Table~\ref{tab:cons}).
 
 \begin{table}[t]
 \centering\small
@@ -223,12 +217,12 @@ $\lambda$ & KL after result $\downarrow$ & $\Delta H$ (nats) $\uparrow$ & KL to 
 
 
 \paragraph{EIG per dollar helps only when money is tight.}
-Fig.~\ref{fig:eicu}a and Table~\ref{tab:policies} show the eICU budget curves. With about one panel's worth of budget (\$10), EIG per dollar beats the fixed order ($+0.068$ macro-AUROC, 95\% CI [0.030, 0.109] over 185 test stays) and random ordering, though plain EIG and the naive variant do equally well.
-Fig.~\ref{fig:eicu}b shows why: the fixed order spends its first dollars on a CBC, while EIG per dollar goes straight for the BMP, the panel that best separates diagnoses at arrival (troponin mostly singles out acute coronary syndrome; App.~\ref{app:walk} follows one real stay).
-Once the budget covers both, the fixed order is as good or slightly better (0.771 vs 0.767 at \$20), and with every test all policies reach clinicians' level. On the hard simulator the fixed order also wins at \$30.
-EIG per dollar stays within 0.015 of the exact-Bayes oracle at every budget. The naive estimate's negative EIG values make it stop ordering early.
+Fig.~\ref{fig:eicu}a and Table~\ref{tab:policies} show the eICU budget curves. When the budget covers about one panel (\$10), EIG per dollar beats both the fixed order ($+0.068$ macro-AUROC, 95\% CI [0.030, 0.109] over 185 test stays) and random ordering, although plain EIG and the naive variant do just as well.
+Fig.~\ref{fig:eicu}b shows why. The fixed order spends its first dollars on a CBC, while EIG per dollar goes straight to the BMP, the panel that best separates diagnoses at arrival (troponin mostly singles out acute coronary syndrome; App.~\ref{app:walk} follows one real stay).
+Once the budget covers both panels, the fixed order is as good or slightly better (0.771 vs 0.767 at \$20), and with every test all policies reach the clinicians' level. On the hard simulator the fixed order also wins at \$30.
+At every budget EIG per dollar stays within 0.015 of the exact-Bayes oracle, while the naive estimate's negative EIG values make it stop ordering too early.
 
-\paragraph{Sequential vs static.} Following the patient over time, rather than only the latest values, helps on the hard simulator (0.663 vs 0.569 at \$30, Table~\ref{tab:policies}) but not on eICU. With either encoder EIG per dollar beats the fixed order at \$10 by a similar margin, so the gain comes from choosing tests.
+\paragraph{Sequential vs static.} Following the patient over time, rather than looking only at the latest values, helps on the hard simulator (0.663 vs 0.569 at \$30, Table~\ref{tab:policies}) but not on eICU. With either encoder, EIG per dollar beats the fixed order at \$10 by a similar margin, so the gain comes from choosing tests well.
 
 \begin{figure}[t]
 \centering
@@ -245,13 +239,13 @@ EIG per dollar stays within 0.015 of the exact-Bayes oracle at every budget. The
 \end{figure}
 
 \paragraph{Conformal stopping: coverage holds, sets stay large.}
-We split held-out stays into random thirds $A$, $B$ and test, 200 times. In Fig.~\ref{fig:conformal}a, recalibrating on $B$ meets the target coverage, as Proposition~\ref{prop:cov} predicts, while reusing the stopping threshold falls short, by 9 points at an 80\% target.
-On eICU coverage also holds (0.92 at a 0.90 target), but sets stay at three to four diagnoses (Fig.~\ref{fig:conformal}c), so the model is rarely sure enough to stop on one. Stopping early saves 65\% of spending but makes the sets larger still (Fig.~\ref{fig:conformal}b), which limits clinical use.
+We split the held-out stays into random thirds ($A$, $B$ and test) 200 times. In Fig.~\ref{fig:conformal}a, recalibrating on $B$ meets the target coverage, as Proposition~\ref{prop:cov} predicts, while reusing the stopping threshold falls short by 9 points at an 80\% target.
+On eICU coverage also holds (0.92 at a 0.90 target), but the sets stay at three to four diagnoses (Fig.~\ref{fig:conformal}c), so the model is rarely confident enough to stop on a single one. Stopping early saves 65\% of spending but makes the sets even larger (Fig.~\ref{fig:conformal}b), which limits clinical use.
 
 \FloatBarrier
 \section{Limitations and outlook}
-Results arrive instantly here; MC-MED, which records when results come back, is the natural next step. The eICU demo is small and ICU-admitted, and 41\% of its stays match more than one diagnosis.
-The main lesson is that how EIG is estimated matters as much as the objective: Bayes-consistent what-if beliefs rule out impossible negative values, and conformal stopping keeps its guarantee only when stopping and calibration use separate data.
+Results arrive instantly in our setup, so the natural next step is MC-MED, which records when results come back. The eICU demo is small and ICU-only, and 41\% of its stays match more than one diagnosis. Synthetic results use 3 seeds and eICU results 5, and the bootstrap CIs reflect test-set sampling, not training variance.
+The main lesson is that how EIG is estimated matters as much as the objective.
 
 {\small
 \bibliographystyle{plainnat}
